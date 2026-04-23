@@ -23,6 +23,10 @@ import (
 	"github.com/ory/x/contextx"
 )
 
+func ptrVal[T any](v T) *T {
+	return &v
+}
+
 func TestAdminSessionMarshal(t *testing.T) {
 	t.Parallel()
 
@@ -242,6 +246,35 @@ func TestSession(t *testing.T) {
 		assert.Equal(t, "Munich, Germany", *s.Devices[0].Location)
 	})
 
+	t.Run("case=client information CF with coordinates", func(t *testing.T) {
+		req := testhelpers.NewTestHTTPRequest(t, "GET", "/sessions/whoami", nil)
+		req.Header.Set("True-Client-IP", "54.155.246.232")
+		req.Header.Set("Cf-Ipcity", "Munich")
+		req.Header.Set("Cf-Ipcountry", "Germany")
+		req.Header.Set("Cf-Iplatitude", "48.1351")
+		req.Header.Set("Cf-Iplongitude", "11.5820")
+
+		s := session.NewInactiveSession()
+		require.NoError(t, reg.SessionManager().ActivateSession(req, s, &identity.Identity{NID: x.NewUUID(), State: identity.StateActive}, authAt))
+		require.Equal(t, 1, len(s.Devices))
+		assert.Equal(t, "Munich, Germany", *s.Devices[0].Location)
+		require.NotNil(t, s.Devices[0].Latitude)
+		require.NotNil(t, s.Devices[0].Longitude)
+		assert.InDelta(t, 48.1351, *s.Devices[0].Latitude, 0.001)
+		assert.InDelta(t, 11.5820, *s.Devices[0].Longitude, 0.001)
+	})
+
+	t.Run("case=client information without coordinates has nil lat/lon", func(t *testing.T) {
+		req := testhelpers.NewTestHTTPRequest(t, "GET", "/sessions/whoami", nil)
+		req.Header.Set("True-Client-IP", "54.155.246.232")
+
+		s := session.NewInactiveSession()
+		require.NoError(t, reg.SessionManager().ActivateSession(req, s, &identity.Identity{NID: x.NewUUID(), State: identity.StateActive}, authAt))
+		require.Equal(t, 1, len(s.Devices))
+		assert.Nil(t, s.Devices[0].Latitude)
+		assert.Nil(t, s.Devices[0].Longitude)
+	})
+
 	for k, tc := range []struct {
 		d        string
 		methods  []session.AuthenticationMethod
@@ -410,6 +443,82 @@ func TestSession(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("case=impossible travel detected for distant cities in short time", func(t *testing.T) {
+		// New York to London: ~5570km in 30 minutes = 11140 km/h
+		now := time.Now().UTC()
+		prev := &session.Device{
+			Latitude:  ptrVal(40.7128),
+			Longitude: ptrVal(-74.0060),
+			CreatedAt: now,
+		}
+		current := &session.Device{
+			Latitude:  ptrVal(51.5074),
+			Longitude: ptrVal(-0.1278),
+			CreatedAt: now.Add(30 * time.Minute),
+		}
+		result := session.CheckImpossibleTravel(prev, current, session.DefaultMaxTravelSpeedKmH, session.DefaultMinDistanceKm)
+		assert.True(t, result.Detected)
+		assert.InDelta(t, 5570, result.DistanceKm, 50)
+		assert.Greater(t, result.SpeedKmH, session.DefaultMaxTravelSpeedKmH)
+	})
+
+	t.Run("case=impossible travel not detected for distant cities with enough time", func(t *testing.T) {
+		// New York to London: ~5570km in 8 hours = ~696 km/h
+		now := time.Now().UTC()
+		prev := &session.Device{
+			Latitude:  ptrVal(40.7128),
+			Longitude: ptrVal(-74.0060),
+			CreatedAt: now,
+		}
+		current := &session.Device{
+			Latitude:  ptrVal(51.5074),
+			Longitude: ptrVal(-0.1278),
+			CreatedAt: now.Add(8 * time.Hour),
+		}
+		result := session.CheckImpossibleTravel(prev, current, session.DefaultMaxTravelSpeedKmH, session.DefaultMinDistanceKm)
+		assert.False(t, result.Detected)
+	})
+
+	t.Run("case=impossible travel not detected when high speed but short distance", func(t *testing.T) {
+		// Munich to Stuttgart: ~190km in 2 minutes = ~5700 km/h
+		// Speed exceeds threshold but distance does not — dual condition prevents false positive
+		now := time.Now().UTC()
+		prev := &session.Device{
+			Latitude:  ptrVal(48.1351),
+			Longitude: ptrVal(11.5820),
+			CreatedAt: now,
+		}
+		current := &session.Device{
+			Latitude:  ptrVal(48.7758),
+			Longitude: ptrVal(9.1829),
+			CreatedAt: now.Add(2 * time.Minute),
+		}
+		result := session.CheckImpossibleTravel(prev, current, session.DefaultMaxTravelSpeedKmH, session.DefaultMinDistanceKm)
+		assert.False(t, result.Detected)
+		assert.Greater(t, result.SpeedKmH, session.DefaultMaxTravelSpeedKmH)
+	})
+
+	t.Run("case=impossible travel detected for simultaneous login from far away", func(t *testing.T) {
+		now := time.Now().UTC()
+		prev := &session.Device{
+			Latitude:  ptrVal(40.7128),
+			Longitude: ptrVal(-74.0060),
+			CreatedAt: now,
+		}
+		current := &session.Device{
+			Latitude:  ptrVal(51.5074),
+			Longitude: ptrVal(-0.1278),
+			CreatedAt: now,
+		}
+		result := session.CheckImpossibleTravel(prev, current, session.DefaultMaxTravelSpeedKmH, session.DefaultMinDistanceKm)
+		assert.True(t, result.Detected)
+	})
+
+	t.Run("case=impossible travel not detected for nil devices", func(t *testing.T) {
+		result := session.CheckImpossibleTravel(nil, nil, session.DefaultMaxTravelSpeedKmH, session.DefaultMinDistanceKm)
+		assert.False(t, result.Detected)
+	})
 
 	t.Run("case=session refresh", func(t *testing.T) {
 		req := testhelpers.NewTestHTTPRequest(t, "GET", "/sessions/whoami", nil)

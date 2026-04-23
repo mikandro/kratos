@@ -106,6 +106,9 @@ const (
 	ViperKeyLegacyOIDCRegistrationGroup                      = "feature_flags.legacy_oidc_registration_node_group"
 	ViperKeyUseLegacyRequireVerifiedLoginError               = "feature_flags.legacy_require_verified_login_error"
 	ViperKeySessionRefreshMinTimeLeft                        = "session.earliest_possible_extend"
+	ViperKeySessionImpossibleTravelEnabled                   = "session.impossible_travel.enabled"
+	ViperKeySessionImpossibleTravelMaxSpeedKmH               = "session.impossible_travel.max_speed_kmh"
+	ViperKeySessionImpossibleTravelMinDistanceKm             = "session.impossible_travel.min_distance_km"
 	ViperKeyCookieSameSite                                   = "cookies.same_site"
 	ViperKeyCookieDomain                                     = "cookies.domain"
 	ViperKeyCookiePath                                       = "cookies.path"
@@ -1002,6 +1005,18 @@ func (p *Config) SessionLifespan(ctx context.Context) time.Duration {
 
 func (p *Config) SessionPersistentCookie(ctx context.Context) bool {
 	return p.GetProvider(ctx).Bool(ViperKeySessionPersistentCookie)
+}
+
+func (p *Config) SessionImpossibleTravelEnabled(ctx context.Context) bool {
+	return p.GetProvider(ctx).BoolF(ViperKeySessionImpossibleTravelEnabled, false)
+}
+
+func (p *Config) SessionImpossibleTravelMaxSpeedKmH(ctx context.Context) float64 {
+	return p.GetProvider(ctx).Float64F(ViperKeySessionImpossibleTravelMaxSpeedKmH, 900.0)
+}
+
+func (p *Config) SessionImpossibleTravelMinDistanceKm(ctx context.Context) float64 {
+	return p.GetProvider(ctx).Float64F(ViperKeySessionImpossibleTravelMinDistanceKm, 500.0)
 }
 
 func (p *Config) SelfServiceBrowserAllowedReturnToDomains(ctx context.Context) (us []url.URL) {

@@ -60,6 +60,7 @@ type (
 		otelx.Provider
 		x.TransactionPersistenceProvider
 		PersistenceProvider
+		DevicePersistenceProvider
 		sessiontokenexchange.PersistenceProvider
 	}
 	ManagerHTTP struct {
@@ -484,11 +485,44 @@ func (s *ManagerHTTP) ActivateSession(r *http.Request, session *Session, i *iden
 	session.SetSessionDeviceInformation(r.WithContext(ctx))
 	session.SetAuthenticatorAssuranceLevel()
 
+	s.checkImpossibleTravel(ctx, span, session, i.ID)
+
 	span.SetAttributes(
 		attribute.String("identity.available_aal", session.Identity.InternalAvailableAAL.String),
 	)
 
 	return nil
+}
+
+// checkImpossibleTravel compares the new session's device against the most recent
+// device for this identity. Non-blockingif device lookup fails
+func (s *ManagerHTTP) checkImpossibleTravel(ctx context.Context, span trace.Span, session *Session, identityID uuid.UUID) {
+	if !s.r.Config().SessionImpossibleTravelEnabled(ctx) || len(session.Devices) == 0 {
+		return
+	}
+
+	currentDevice := &session.Devices[len(session.Devices)-1]
+	prevDevice, err := s.r.DevicePersister().GetLatestDeviceByIdentity(ctx, identityID)
+	if err != nil || prevDevice == nil {
+		return
+	}
+
+	maxSpeed := s.r.Config().SessionImpossibleTravelMaxSpeedKmH(ctx)
+	minDistance := s.r.Config().SessionImpossibleTravelMinDistanceKm(ctx)
+	result := CheckImpossibleTravel(prevDevice, currentDevice, maxSpeed, minDistance)
+	if !result.Detected {
+		return
+	}
+
+	session.ImpossibleTravelDetected = true
+	span.AddEvent(events.NewSessionImpossibleTravel(ctx, session.ID, identityID, result.DistanceKm, result.SpeedKmH))
+	s.r.Logger().WithContext(ctx).
+		WithField("session_id", session.ID.String()).
+		WithField("identity_id", identityID.String()).
+		WithField("distance_km", result.DistanceKm).
+		WithField("speed_km_h", result.SpeedKmH).
+		WithField("elapsed", result.ElapsedTime.String()).
+		Warn("Impossible travel detected")
 }
 
 func (s *ManagerHTTP) IsPrivileged(ctx context.Context, session *Session) bool {

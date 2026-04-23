@@ -49,6 +49,7 @@ const (
 	WebhookSucceeded         semconv.Event = "WebhookSucceeded"
 	CourierMessageAbandoned  semconv.Event = "CourierMessageAbandoned"
 	CourierMessageDispatched semconv.Event = "CourierMessageDispatched"
+	SessionImpossibleTravel  semconv.Event = "SessionImpossibleTravel"
 )
 
 const (
@@ -85,6 +86,8 @@ const (
 	AttributeKeyWebhookResponseStatusCode  semconv.AttributeKey = "WebhookResponseStatusCode"
 	AttributeKeyWebhookTriggerID           semconv.AttributeKey = "WebhookTriggerID"
 	AttributeKeyWebhookURL                 semconv.AttributeKey = "WebhookURL"
+	AttributeKeyImpossibleTravelDistanceKm semconv.AttributeKey = "ImpossibleTravelDistanceKm"
+	AttributeKeyImpossibleTravelSpeedKmH   semconv.AttributeKey = "ImpossibleTravelSpeedKmH"
 	AttributeKeyCourierMessageID           semconv.AttributeKey = "CourierMessageID"
 	AttributeKeyCourierMessageChannel      semconv.AttributeKey = "CourierMessageChannel"
 	AttributeKeyCourierMessageTemplateType semconv.AttributeKey = "CourierMessageTemplateType"
@@ -591,6 +594,19 @@ func NewCourierMessageDispatched(ctx context.Context, messageID uuid.UUID, chann
 				attrCourierMessageID(messageID),
 				attrCourierMessageChannel(channel),
 				attrCourierMessageTemplateType(templateType),
+			)...,
+		)
+}
+
+func NewSessionImpossibleTravel(ctx context.Context, sessionID, identityID uuid.UUID, distanceKm, speedKmH float64) (string, trace.EventOption) {
+	return SessionImpossibleTravel.String(),
+		trace.WithAttributes(
+			append(
+				semconv.AttributesFromContext(ctx),
+				semconv.AttrIdentityID(identityID),
+				attrSessionID(sessionID),
+				otelattr.Float64(AttributeKeyImpossibleTravelDistanceKm.String(), distanceKm),
+				otelattr.Float64(AttributeKeyImpossibleTravelSpeedKmH.String(), speedKmH),
 			)...,
 		)
 }
