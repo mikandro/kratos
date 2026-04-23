@@ -46,6 +46,7 @@ type Persister interface {
 	settings.FlowPersister
 	courier.Persister
 	session.Persister
+	session.DevicePersister
 	sessiontokenexchange.Persister
 	errorx.Persister
 	verification.FlowPersister

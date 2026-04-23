@@ -8,6 +8,7 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -56,6 +57,12 @@ type Device struct {
 
 	// Geo Location corresponding to the IP Address
 	Location *string `json:"location" faker:"ptr_geo_location" db:"location"`
+
+	// Latitude of the client's IP address
+	Latitude *float64 `json:"latitude,omitempty" db:"latitude"`
+
+	// Longitude of the client's IP address
+	Longitude *float64 `json:"longitude,omitempty" db:"longitude"`
 
 	// Time of capture
 	CreatedAt time.Time `json:"-" faker:"-" db:"created_at"`
@@ -142,6 +149,9 @@ type Session struct {
 	//
 	// It is only set when the `tokenize_as` query parameter was set to a valid tokenize template during calls to `/session/whoami`.
 	Tokenized string `json:"tokenized,omitempty" faker:"-" db:"-"`
+
+	// ImpossibleTravelDetected is true when the login was flagged as impossible travel.
+	ImpossibleTravelDetected bool `json:"impossible_travel_detected" db:"impossible_travel_detected"`
 
 	// The Session Token
 	//
@@ -285,10 +295,13 @@ func NewInactiveSession() *Session {
 }
 
 func (s *Session) SetSessionDeviceInformation(r *http.Request) {
+	now := time.Now().UTC()
 	device := Device{
 		SessionID:  s.ID,
 		IdentityID: new(s.IdentityID),
 		IPAddress:  new(httpx.ClientIP(r)),
+		CreatedAt:  now,
+		UpdatedAt:  now,
 	}
 
 	agent := r.Header["User-Agent"]
@@ -296,15 +309,19 @@ func (s *Session) SetSessionDeviceInformation(r *http.Request) {
 		device.UserAgent = new(strings.Join(agent, " "))
 	}
 
+	geo := httpx.ClientGeoLocation(r)
+
 	var clientGeoLocation []string
-	if r.Header.Get("Cf-Ipcity") != "" {
-		clientGeoLocation = append(clientGeoLocation, r.Header.Get("Cf-Ipcity"))
+	if geo.City != "" {
+		clientGeoLocation = append(clientGeoLocation, geo.City)
 	}
-	if r.Header.Get("Cf-Ipcountry") != "" {
-		clientGeoLocation = append(clientGeoLocation, r.Header.Get("Cf-Ipcountry"))
+	if geo.Country != "" {
+		clientGeoLocation = append(clientGeoLocation, geo.Country)
 	}
 	loc := strings.Join(clientGeoLocation, ", ")
 	device.Location = &loc
+	device.Latitude = geo.Latitude
+	device.Longitude = geo.Longitude
 
 	s.Devices = append(s.Devices, device)
 }
@@ -403,4 +420,71 @@ func (n AuthenticationMethods) Value() (driver.Value, error) {
 		return nil, errors.WithStack(err)
 	}
 	return string(value), nil
+}
+
+const earthRadiusKm = 6371.0
+const DefaultMaxTravelSpeedKmH = 900.0  // commercial aviation speed
+const DefaultMinDistanceKm = 500.0      // min distance to flag (reduces GeoIP false positives)
+const minDistanceKmForSimultaneousLogin = 50.0
+
+type ImpossibleTravelResult struct {
+	Detected    bool
+	DistanceKm  float64
+	ElapsedTime time.Duration
+	SpeedKmH    float64
+}
+
+// HaversineDistance returns the great-circle distance in km between two lat/lon points.
+func HaversineDistance(lat1, lon1, lat2, lon2 float64) float64 {
+	dLat := degreesToRadians(lat2 - lat1)
+	dLon := degreesToRadians(lon2 - lon1)
+
+	a := math.Sin(dLat/2)*math.Sin(dLat/2) +
+		math.Cos(degreesToRadians(lat1))*math.Cos(degreesToRadians(lat2))*
+			math.Sin(dLon/2)*math.Sin(dLon/2)
+
+	c := 2 * math.Atan2(math.Sqrt(a), math.Sqrt(1-a))
+
+	return earthRadiusKm * c
+}
+
+func degreesToRadians(deg float64) float64 {
+	return deg * math.Pi / 180
+}
+
+// CheckImpossibleTravel flags travel between two devices as impossible when
+// both speed > maxSpeedKmH AND distance > minDistanceKm (dual condition).
+func CheckImpossibleTravel(prev, current *Device, maxSpeedKmH, minDistanceKm float64) ImpossibleTravelResult {
+	if prev == nil || current == nil {
+		return ImpossibleTravelResult{}
+	}
+	if prev.Latitude == nil || prev.Longitude == nil ||
+		current.Latitude == nil || current.Longitude == nil {
+		return ImpossibleTravelResult{}
+	}
+
+	distance := HaversineDistance(
+		*prev.Latitude, *prev.Longitude,
+		*current.Latitude, *current.Longitude,
+	)
+
+	elapsed := current.CreatedAt.Sub(prev.CreatedAt)
+
+	// Zero elapsed time: use distance-only threshold to avoid division by zero.
+	if elapsed <= 0 {
+		return ImpossibleTravelResult{
+			Detected:    distance > minDistanceKmForSimultaneousLogin,
+			DistanceKm:  distance,
+			ElapsedTime: elapsed,
+		}
+	}
+
+	speed := distance / elapsed.Hours()
+
+	return ImpossibleTravelResult{
+		Detected:    speed > maxSpeedKmH && distance > minDistanceKm,
+		DistanceKm:  distance,
+		ElapsedTime: elapsed,
+		SpeedKmH:    speed,
+	}
 }

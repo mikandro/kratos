@@ -43,3 +43,16 @@ func (p *DevicePersister) CreateDevice(ctx context.Context, d *session.Device) e
 	d.NID = p.NetworkID(ctx)
 	return sqlcon.HandleError(popx.GetConnection(ctx, p.c.WithContext(ctx)).Create(d))
 }
+
+func (p *DevicePersister) GetLatestDeviceByIdentity(ctx context.Context, identityID uuid.UUID) (*session.Device, error) {
+	var d session.Device
+	nid := p.NetworkID(ctx)
+	err := popx.GetConnection(ctx, p.c.WithContext(ctx)).
+		Where("identity_id = ? AND nid = ?", identityID, nid).
+		Order("created_at DESC").
+		First(&d)
+	if err != nil {
+		return nil, sqlcon.HandleError(err)
+	}
+	return &d, nil
+}

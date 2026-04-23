@@ -765,6 +765,7 @@ func (m *RegistryDefault) LoginFlowPersister() login.FlowPersister              
 func (m *RegistryDefault) SettingsFlowPersister() settings.FlowPersister         { return m.persister }
 func (m *RegistryDefault) SelfServiceErrorPersister() errorx.Persister           { return m.persister }
 func (m *RegistryDefault) SessionPersister() session.Persister                   { return m.persister }
+func (m *RegistryDefault) DevicePersister() session.DevicePersister              { return m.persister }
 func (m *RegistryDefault) CourierPersister() courier.Persister                   { return m.persister }
 func (m *RegistryDefault) RecoveryTokenPersister() link.RecoveryTokenPersister   { return m.persister }
 func (m *RegistryDefault) RecoveryCodePersister() code.RecoveryCodePersister     { return m.persister }

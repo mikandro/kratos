@@ -72,6 +72,13 @@ type Persister interface {
 	RevokeSessionsIdentityExcept(ctx context.Context, iID, sID uuid.UUID) (int, error)
 }
 
+type DevicePersistenceProvider interface {
+	DevicePersister() DevicePersister
+}
+
 type DevicePersister interface {
 	CreateDevice(ctx context.Context, d *Device) error
+
+	// GetLatestDeviceByIdentity returns the most recent device record for the given identity.
+	GetLatestDeviceByIdentity(ctx context.Context, identityID uuid.UUID) (*Device, error)
 }
